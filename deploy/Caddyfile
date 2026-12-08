@@ -1,0 +1,12 @@
+# Замените conf.example.com на ваш реальный домен
+conf.example.com {
+	encode gzip zstd
+
+	request_body {
+		max_size 120MB
+	}
+
+	reverse_proxy 127.0.0.1:3000 {
+		flush_interval -1
+	}
+}

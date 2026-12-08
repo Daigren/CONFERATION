@@ -201,6 +201,7 @@ function Editor({ initial, isNew }) {
   const db = useDb();
   const [draft, setDraft] = useState(() => toDraft(initial));
   const [errors, setErrors] = useState([]);
+  const [busy, setBusy] = useState(false);
   const usedRoles = new Set(db.applications.filter((a) => a.conferenceId === draft.id).map((a) => a.roleId));
 
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
@@ -218,15 +219,18 @@ function Editor({ initial, isNew }) {
     setDraft((d) => toDraft({ ...d, ...typicalConfiguration() }));
   }
 
-  function handleSave(e) {
+  async function handleSave(e) {
     e.preventDefault();
+    setBusy(true);
+    setErrors([]);
     try {
-      saveConference(fromDraft(draft));
+      await saveConference(fromDraft(draft));
       navigate('/admin?tab=conferences', {
         state: { flash: isNew ? 'Конференция создана.' : 'Изменения конференции сохранены.' },
       });
     } catch (err) {
       setErrors(err.fields?.list ?? [err.message]);
+      setBusy(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
@@ -370,7 +374,9 @@ function Editor({ initial, isNew }) {
         <Link to="/admin?tab=conferences" className="btn btn--ghost">
           Отмена
         </Link>
-        <button className="btn btn--primary">{isNew ? 'Создать конференцию' : 'Сохранить изменения'}</button>
+        <button className="btn btn--primary" disabled={busy}>
+          {busy ? 'Сохраняем…' : isNew ? 'Создать конференцию' : 'Сохранить изменения'}
+        </button>
       </div>
     </form>
   );

@@ -36,8 +36,8 @@ export default function Layout() {
   const location = useLocation();
   const conferencesTab = location.pathname.startsWith('/admin/conferences') || location.search.includes('tab=conferences');
 
-  function handleLogout() {
-    logout();
+  async function handleLogout() {
+    await logout();
     navigate('/login');
   }
 

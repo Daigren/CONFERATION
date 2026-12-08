@@ -1,47 +1,30 @@
-// Хранилище структурированных данных (аналог реляционной БД).
-// Данные лежат в localStorage; изменения из других вкладок приходят через событие
-// storage, поэтому панель администратора и кабинет участника обновляются в реальном времени.
+// Клиентский реактивный кэш состояния, синхронизируемый с серверным API и SSE.
 
-const DB_KEY = 'conferation:db:v1';
-const SESSION_KEY = 'conferation:session';
-
-const emptyDb = () => ({
+const emptyState = () => ({
+  user: null,
   users: [],
   conferences: [],
   applications: [],
   comments: [],
-  counters: { application: 0 },
+  demoAccounts: [],
 });
 
-let cache = null;
+let cache = emptyState();
+let initialized = false;
+let inflightRefresh = null;
+let eventSource = null;
 const listeners = new Set();
-
-function load() {
-  if (cache) return cache;
-  try {
-    cache = JSON.parse(localStorage.getItem(DB_KEY)) || emptyDb();
-  } catch {
-    cache = emptyDb();
-  }
-  return cache;
-}
 
 function emit() {
   listeners.forEach((fn) => fn());
 }
 
 export function getDb() {
-  return load();
+  return cache;
 }
 
-// Транзакция: мутирует копию, затем атомарно сохраняет её
-export function updateDb(mutate) {
-  const next = structuredClone(load());
-  const result = mutate(next);
-  localStorage.setItem(DB_KEY, JSON.stringify(next));
-  cache = next;
-  emit();
-  return result;
+export function getSessionUserId() {
+  return cache.user?.id ?? null;
 }
 
 export function subscribe(fn) {
@@ -49,22 +32,84 @@ export function subscribe(fn) {
   return () => listeners.delete(fn);
 }
 
-export function getSessionUserId() {
-  return localStorage.getItem(SESSION_KEY);
+function disconnectEvents() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
 }
 
-export function setSessionUserId(id) {
-  if (id) localStorage.setItem(SESSION_KEY, id);
-  else localStorage.removeItem(SESSION_KEY);
+function connectEvents() {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+  if (!cache.user) {
+    disconnectEvents();
+    return;
+  }
+  if (eventSource) return;
+
+  eventSource = new EventSource('/api/events');
+  eventSource.addEventListener('sync', () => {
+    refreshState().catch(() => {});
+  });
+  eventSource.onerror = () => {
+    if (!cache.user) disconnectEvents();
+  };
+}
+
+export async function refreshState() {
+  if (inflightRefresh) return inflightRefresh;
+
+  inflightRefresh = (async () => {
+    const res = await fetch('/api/state', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      throw new Error('Не удалось загрузить данные с сервера');
+    }
+    const next = await res.json();
+    cache = {
+      user: next.user ?? null,
+      users: next.users ?? [],
+      conferences: next.conferences ?? [],
+      applications: next.applications ?? [],
+      comments: next.comments ?? [],
+      demoAccounts: next.demoAccounts ?? [],
+    };
+    initialized = true;
+    emit();
+
+    if (cache.user) connectEvents();
+    else disconnectEvents();
+
+    return cache;
+  })();
+
+  try {
+    return await inflightRefresh;
+  } finally {
+    inflightRefresh = null;
+  }
+}
+
+export async function initStore() {
+  if (initialized) return cache;
+  return refreshState();
+}
+
+export function resetClientStore() {
+  disconnectEvents();
+  cache = { ...emptyState(), demoAccounts: cache.demoAccounts };
   emit();
 }
 
-window.addEventListener('storage', (e) => {
-  if (e.key === DB_KEY || e.key === SESSION_KEY || e.key === null) {
-    cache = null;
-    emit();
-  }
-});
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && initialized && cache.user) {
+      refreshState().catch(() => {});
+    }
+  });
+}
 
 export const uid = () =>
   crypto.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;

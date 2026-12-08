@@ -128,7 +128,7 @@ export default function Cabinet() {
               <button
                 type="button"
                 className="link-btn"
-                onClick={() => markCommentsRead((c) => myIds.has(c.applicationId))}
+                onClick={() => markCommentsRead((c) => myIds.has(c.applicationId)).catch(() => {})}
               >
                 Отметить прочитанными
               </button>

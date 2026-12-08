@@ -161,14 +161,30 @@ function ApplicationsTab() {
 function ConferencesTab() {
   const db = useDb();
   const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState('');
 
-  function handleDelete(conf) {
+  async function handleDelete(conf) {
     if (!window.confirm(`Удалить конференцию «${conf.title}»?`)) return;
+    setBusyId(conf.id);
     try {
-      deleteConference(conf.id);
+      await deleteConference(conf.id);
       setError('');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleToggleActive(conf) {
+    setBusyId(conf.id);
+    try {
+      await setConferenceActive(conf.id, !conf.active);
+      setError('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
     }
   }
 
@@ -228,12 +244,18 @@ function ConferencesTab() {
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
-                    onClick={() => setConferenceActive(c.id, !c.active)}
+                    disabled={busyId === c.id}
+                    onClick={() => handleToggleActive(c)}
                   >
                     {c.active ? 'Закрыть приём' : 'Открыть приём'}
                   </button>
                   {apps.length === 0 && (
-                    <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => handleDelete(c)}>
+                    <button
+                      type="button"
+                      className="btn btn--danger-ghost btn--sm"
+                      disabled={busyId === c.id}
+                      onClick={() => handleDelete(c)}
+                    >
                       Удалить
                     </button>
                   )}

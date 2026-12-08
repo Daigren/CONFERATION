@@ -14,6 +14,7 @@ export default function ApplicationReview() {
   const [comment, setComment] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const app = db.applications.find((a) => a.id === id);
   const conference = app && db.conferences.find((c) => c.id === app.conferenceId);
@@ -38,11 +39,12 @@ export default function ApplicationReview() {
   const lastRevision = app.history.findLast((h) => h.status === STATUS.REVISION)?.at;
   const isUpdated = (meta) => app.status === STATUS.RESUBMITTED && lastRevision && meta.uploadedAt > lastRevision;
 
-  function decide(decision) {
+  async function decide(decision) {
     setError('');
     setSuccess('');
+    setBusy(true);
     try {
-      reviewApplication({ applicationId: app.id, adminId: admin.id, decision, text: comment });
+      await reviewApplication({ applicationId: app.id, adminId: admin.id, decision, text: comment });
       setComment('');
       setSuccess(
         decision === STATUS.ACCEPTED
@@ -51,6 +53,8 @@ export default function ApplicationReview() {
       );
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -167,10 +171,10 @@ export default function ApplicationReview() {
                   />
                 </Field>
                 <div className="decision__actions">
-                  <button type="button" className="btn btn--success" onClick={() => decide(STATUS.ACCEPTED)}>
+                  <button type="button" className="btn btn--success" disabled={busy} onClick={() => decide(STATUS.ACCEPTED)}>
                     Принять заявку
                   </button>
-                  <button type="button" className="btn btn--warning" onClick={() => decide(STATUS.REVISION)}>
+                  <button type="button" className="btn btn--warning" disabled={busy} onClick={() => decide(STATUS.REVISION)}>
                     Отправить на доработку
                   </button>
                 </div>

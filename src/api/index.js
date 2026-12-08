@@ -1,7 +1,6 @@
-// Сервисный слой: вся бизнес-логика системы (регистрация, конференции, заявки, модерация)
-import { getDb, updateDb, uid, now, setSessionUserId } from './db';
-import { saveFile, deleteFile } from './files';
-import { STATUS, REVIEWABLE, ROLE, MAX_FILE_SIZE } from '../constants';
+// Сервисный клиентский слой: взаимодействие с серверным REST API Conferation
+import { getDb, refreshState, resetClientStore } from './db';
+import { ROLE } from '../constants';
 
 export class ValidationError extends Error {
   constructor(message, fields = {}) {
@@ -10,72 +9,58 @@ export class ValidationError extends Error {
   }
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const hasErrors = (errors) => Object.keys(errors).length > 0;
+async function request(url, options = {}) {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...options,
+  });
+
+  let data = null;
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    data = await res.json();
+  }
+
+  if (!res.ok) {
+    const message = data?.message || `Ошибка запроса (${res.status})`;
+    if (data?.fields) {
+      throw new ValidationError(message, data.fields);
+    }
+    throw new ValidationError(message);
+  }
+
+  return data;
+}
+
+function jsonOptions(method, body) {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
 
 // ---------- Пользователи ----------
 
-export async function hashPassword(password, salt) {
-  const input = `${salt}:${password}`;
-  if (crypto.subtle) {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Запасной вариант для небезопасного контекста (http по IP-адресу)
-  let h = 0x811c9dc5;
-  for (const ch of input) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193);
-  return `fnv-${(h >>> 0).toString(16)}`;
-}
-
-export async function createUser({ fio, email, password, phone = '', organization = '', role = ROLE.USER }) {
-  const salt = uid();
-  const user = {
-    id: uid(),
-    fio,
-    email,
-    phone,
-    organization,
-    role,
-    salt,
-    passwordHash: await hashPassword(password, salt),
-    createdAt: now(),
-  };
-  updateDb((db) => {
-    db.users.push(user);
-  });
-  return user;
-}
-
 export async function register(input) {
-  const data = {
-    fio: input.fio.trim().replace(/\s+/g, ' '),
-    email: input.email.trim().toLowerCase(),
-    phone: input.phone.trim(),
-    organization: input.organization.trim(),
-  };
-  const errors = {};
-  if (data.fio.split(' ').length < 2) errors.fio = 'Укажите как минимум фамилию и имя';
-  if (!EMAIL_RE.test(data.email)) errors.email = 'Некорректный адрес электронной почты';
-  else if (getDb().users.some((u) => u.email === data.email))
-    errors.email = 'Пользователь с таким адресом уже зарегистрирован';
-  if (!/^[+\d][\d\s()-]{5,}$/.test(data.phone)) errors.phone = 'Укажите контактный телефон';
-  if (input.password.length < 6) errors.password = 'Пароль должен содержать не менее 6 символов';
-  if (input.password !== input.passwordConfirm) errors.passwordConfirm = 'Пароли не совпадают';
-  if (hasErrors(errors)) throw new ValidationError('Проверьте правильность заполнения формы', errors);
-
-  return createUser({ ...data, password: input.password });
+  const data = await request('/api/auth/register', jsonOptions('POST', input));
+  return data.user;
 }
 
 export async function login(email, password) {
-  const user = getDb().users.find((u) => u.email === email.trim().toLowerCase());
-  if (!user || user.passwordHash !== (await hashPassword(password, user.salt))) {
-    throw new ValidationError('Неверный адрес электронной почты или пароль');
-  }
-  setSessionUserId(user.id);
-  return user;
+  const data = await request('/api/auth/login', jsonOptions('POST', { email, password }));
+  await refreshState();
+  return data.user;
 }
 
-export const logout = () => setSessionUserId(null);
+export async function logout() {
+  try {
+    await request('/api/auth/logout', { method: 'POST' });
+  } finally {
+    resetClientStore();
+    await refreshState().catch(() => {});
+  }
+}
 
 export const homePathFor = (user) => (!user ? '/login' : user.role === ROLE.ADMIN ? '/admin' : '/cabinet');
 
@@ -83,7 +68,7 @@ export const homePathFor = (user) => (!user ? '/login' : user.role === ROLE.ADMI
 
 export function emptyConference() {
   return {
-    id: uid(),
+    id: crypto.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
     title: '',
     description: '',
     startDate: '',
@@ -95,65 +80,24 @@ export function emptyConference() {
   };
 }
 
-export function validateConference(conf) {
-  const errors = [];
-  if (!conf.title.trim()) errors.push('Укажите наименование конференции');
-  if (!conf.startDate || !conf.endDate) errors.push('Укажите сроки проведения конференции');
-  else if (conf.endDate < conf.startDate) errors.push('Дата окончания не может быть раньше даты начала');
-  if (!conf.roles.length) errors.push('Добавьте хотя бы одну роль участника');
-  if (conf.roles.some((r) => !r.name.trim())) errors.push('У каждой роли должно быть наименование');
-  if ([...conf.fields, ...conf.fileSlots].some((i) => !i.label.trim()))
-    errors.push('У каждого поля должно быть наименование');
-  for (const f of conf.fields) {
-    if (f.type === 'select' && !f.options.length && f.label.trim())
-      errors.push(`Для поля «${f.label}» укажите варианты выбора`);
-  }
-
-  const roleIds = new Set(conf.roles.map((r) => r.id));
-  const usedRoles = getDb().applications.filter((a) => a.conferenceId === conf.id).map((a) => a.roleId);
-  if (usedRoles.some((id) => !roleIds.has(id)))
-    errors.push('Нельзя удалить роль, по которой уже поданы заявки');
-  return errors;
+export async function saveConference(conf) {
+  const exists = getDb().conferences.some((c) => c.id === conf.id);
+  const data = exists
+    ? await request(`/api/conferences/${encodeURIComponent(conf.id)}`, jsonOptions('PUT', conf))
+    : await request('/api/conferences', jsonOptions('POST', conf));
+  await refreshState();
+  return data.conference;
 }
 
-export function saveConference(conf) {
-  const errors = validateConference(conf);
-  if (errors.length) throw new ValidationError(errors[0], { list: errors });
-
-  const roleIds = new Set(conf.roles.map((r) => r.id));
-  const cleanRoles = (roles) => Object.fromEntries(Object.entries(roles).filter(([id]) => roleIds.has(id)));
-  const record = {
-    ...conf,
-    title: conf.title.trim(),
-    description: conf.description.trim(),
-    roles: conf.roles.map((r) => ({ ...r, name: r.name.trim() })),
-    fields: conf.fields.map((f) => ({ ...f, label: f.label.trim(), roles: cleanRoles(f.roles) })),
-    fileSlots: conf.fileSlots.map((s) => ({ ...s, label: s.label.trim(), roles: cleanRoles(s.roles) })),
-    updatedAt: now(),
-  };
-
-  updateDb((db) => {
-    const i = db.conferences.findIndex((c) => c.id === conf.id);
-    if (i === -1) db.conferences.push({ ...record, createdAt: now() });
-    else db.conferences[i] = { ...db.conferences[i], ...record };
-  });
-  return record;
+export async function setConferenceActive(id, active) {
+  const data = await request(`/api/conferences/${encodeURIComponent(id)}/active`, jsonOptions('PATCH', { active }));
+  await refreshState();
+  return data.conference;
 }
 
-export function setConferenceActive(id, active) {
-  updateDb((db) => {
-    const conf = db.conferences.find((c) => c.id === id);
-    if (conf) conf.active = active;
-  });
-}
-
-export function deleteConference(id) {
-  if (getDb().applications.some((a) => a.conferenceId === id)) {
-    throw new ValidationError('По конференции уже поданы заявки — её можно только скрыть');
-  }
-  updateDb((db) => {
-    db.conferences = db.conferences.filter((c) => c.id !== id);
-  });
+export async function deleteConference(id) {
+  await request(`/api/conferences/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await refreshState();
 }
 
 // Динамическая форма: поля и файлы для комбинации «конференция + роль»
@@ -165,137 +109,54 @@ export function getFormSchema(conference, roleId) {
 
 // ---------- Заявки ----------
 
-function validateApplication(schema, values, currentFiles, newFiles) {
-  const errors = {};
-  for (const f of schema.fields) {
-    if (f.required && !String(values[f.id] ?? '').trim()) errors[f.id] = 'Заполните обязательное поле';
+function buildApplicationFormData({ conferenceId, roleId, values, newFiles }) {
+  const fd = new FormData();
+  if (conferenceId) fd.append('conferenceId', conferenceId);
+  if (roleId) fd.append('roleId', roleId);
+  fd.append('values', JSON.stringify(values ?? {}));
+  for (const [slotId, file] of Object.entries(newFiles ?? {})) {
+    if (file) fd.append(`file:${slotId}`, file);
   }
-  for (const s of schema.fileSlots) {
-    const file = newFiles[s.id];
-    if (file && file.size === 0) errors[s.id] = 'Файл пуст';
-    else if (file && file.size > MAX_FILE_SIZE) errors[s.id] = 'Размер файла превышает 20 МБ';
-    else if (s.required && !file && !currentFiles[s.id]) errors[s.id] = 'Прикрепите обязательный документ';
-  }
-  return errors;
+  return fd;
 }
 
-const pickValues = (schema, values) =>
-  Object.fromEntries(schema.fields.map((f) => [f.id, String(values[f.id] ?? '').trim()]));
+export async function submitApplication({ conferenceId, roleId, values, newFiles }) {
+  const body = buildApplicationFormData({ conferenceId, roleId, values, newFiles });
+  const data = await request('/api/applications', { method: 'POST', body });
+  await refreshState();
+  return data.application;
+}
 
-export async function submitApplication({ userId, conferenceId, roleId, values, newFiles }) {
+export async function resubmitApplication({ applicationId, values, newFiles }) {
+  const body = buildApplicationFormData({ values, newFiles });
+  const data = await request(`/api/applications/${encodeURIComponent(applicationId)}`, { method: 'PUT', body });
+  await refreshState();
+  return data.application;
+}
+
+export async function reviewApplication({ applicationId, decision, text }) {
+  const data = await request(
+    `/api/applications/${encodeURIComponent(applicationId)}/review`,
+    jsonOptions('POST', { decision, text }),
+  );
+  await refreshState();
+  return data.application;
+}
+
+export async function markCommentsRead(predicateOrIds) {
   const db = getDb();
-  const conference = db.conferences.find((c) => c.id === conferenceId);
-  if (!conference || !conference.active) throw new ValidationError('Выберите активную конференцию');
-  if (!conference.roles.some((r) => r.id === roleId)) throw new ValidationError('Выберите роль участника');
-  if (db.applications.some((a) => a.userId === userId && a.conferenceId === conferenceId)) {
-    throw new ValidationError('Вы уже подали заявку на эту конференцию');
+  let applicationIds;
+  if (typeof predicateOrIds === 'function') {
+    applicationIds = [
+      ...new Set(db.comments.filter((c) => !c.read && predicateOrIds(c)).map((c) => c.applicationId)),
+    ];
+  } else if (Array.isArray(predicateOrIds)) {
+    applicationIds = predicateOrIds;
+  } else {
+    return;
   }
 
-  const schema = getFormSchema(conference, roleId);
-  const errors = validateApplication(schema, values, {}, newFiles);
-  if (hasErrors(errors)) throw new ValidationError('Заполните все обязательные поля и прикрепите документы', errors);
-
-  const files = {};
-  for (const s of schema.fileSlots) {
-    if (newFiles[s.id]) files[s.id] = { ...(await saveFile(newFiles[s.id])), version: 1 };
-  }
-
-  return updateDb((next) => {
-    next.counters.application += 1;
-    const time = now();
-    const application = {
-      id: uid(),
-      number: next.counters.application,
-      userId,
-      conferenceId,
-      roleId,
-      values: pickValues(schema, values),
-      files,
-      status: STATUS.NEW,
-      receivedAt: time,
-      statusChangedAt: time,
-      updatedAt: time,
-      history: [{ status: STATUS.NEW, at: time }],
-    };
-    next.applications.push(application);
-    return application;
-  });
-}
-
-export async function resubmitApplication({ applicationId, userId, values, newFiles }) {
-  const db = getDb();
-  const app = db.applications.find((a) => a.id === applicationId && a.userId === userId);
-  if (!app) throw new ValidationError('Заявка не найдена');
-  if (app.status !== STATUS.REVISION) throw new ValidationError('Заявка недоступна для редактирования');
-
-  const conference = db.conferences.find((c) => c.id === app.conferenceId);
-  const schema = getFormSchema(conference, app.roleId);
-  const errors = validateApplication(schema, values, app.files, newFiles);
-  if (hasErrors(errors)) throw new ValidationError('Заполните все обязательные поля и прикрепите документы', errors);
-
-  const files = { ...app.files };
-  const replaced = [];
-  for (const s of schema.fileSlots) {
-    const file = newFiles[s.id];
-    if (!file) continue;
-    const prev = app.files[s.id];
-    if (prev) replaced.push(prev.id);
-    files[s.id] = { ...(await saveFile(file)), version: (prev?.version ?? 0) + 1, replacedAt: now() };
-  }
-
-  updateDb((next) => {
-    const target = next.applications.find((a) => a.id === applicationId);
-    const time = now();
-    target.values = pickValues(schema, values);
-    target.files = files;
-    target.status = STATUS.RESUBMITTED;
-    target.statusChangedAt = time;
-    target.updatedAt = time;
-    target.history.push({ status: STATUS.RESUBMITTED, at: time });
-    next.comments.forEach((c) => {
-      if (c.applicationId === applicationId) c.read = true;
-    });
-  });
-
-  await Promise.allSettled(replaced.map(deleteFile));
-}
-
-export function reviewApplication({ applicationId, adminId, decision, text }) {
-  const app = getDb().applications.find((a) => a.id === applicationId);
-  if (!app) throw new ValidationError('Заявка не найдена');
-  if (!REVIEWABLE.includes(app.status)) throw new ValidationError('Решение по этой заявке уже принято');
-  const comment = text.trim();
-  if (decision === STATUS.REVISION && !comment) {
-    throw new ValidationError('Укажите комментарий с причинами возврата на доработку', {
-      comment: 'Комментарий обязателен при отправке на доработку',
-    });
-  }
-
-  updateDb((db) => {
-    const target = db.applications.find((a) => a.id === applicationId);
-    const time = now();
-    target.status = decision;
-    target.statusChangedAt = time;
-    target.updatedAt = time;
-    target.history.push({ status: decision, at: time, by: adminId });
-    db.comments.push({
-      id: uid(),
-      applicationId,
-      adminId,
-      status: decision,
-      text: comment,
-      createdAt: time,
-      read: false,
-    });
-  });
-}
-
-export function markCommentsRead(predicate) {
-  const db = getDb();
-  if (!db.comments.some((c) => !c.read && predicate(c))) return;
-  updateDb((next) => {
-    next.comments.forEach((c) => {
-      if (!c.read && predicate(c)) c.read = true;
-    });
-  });
+  if (applicationIds.length === 0) return;
+  await request('/api/comments/read', jsonOptions('POST', { applicationIds }));
+  await refreshState();
 }

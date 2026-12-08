@@ -6,7 +6,11 @@ export const useDb = () => useSyncExternalStore(subscribe, getDb);
 export function useCurrentUser() {
   const db = useDb();
   const id = useSyncExternalStore(subscribe, getSessionUserId);
-  return db.users.find((u) => u.id === id) ?? null;
+  return db.user ?? db.users.find((u) => u.id === id) ?? null;
+}
+
+export function useDemoAccounts() {
+  return useDb().demoAccounts ?? [];
 }
 
 const THEME_KEY = 'conferation-theme';

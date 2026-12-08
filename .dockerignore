@@ -1,0 +1,14 @@
+node_modules
+dist
+data
+backups
+.env
+.git
+.gitignore
+tests
+deploy
+*.log
+*.md
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

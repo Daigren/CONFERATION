@@ -1,0 +1,20 @@
+[Unit]
+Description=Conferation Web Application (Node.js + SQLite)
+After=network.target
+
+[Service]
+Type=simple
+User=conferation
+Group=conferation
+WorkingDirectory=/opt/conferation
+EnvironmentFile=/opt/conferation/.env
+ExecStart=/usr/bin/node /opt/conferation/server/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/conferation/data
+
+[Install]
+WantedBy=multi-user.target
