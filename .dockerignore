@@ -5,10 +5,12 @@ backups
 .env
 .git
 .gitignore
-tests
+*.env
+.env.*
 deploy
 *.log
 *.md
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+

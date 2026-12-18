@@ -1,3 +1,4 @@
+import { seedFixtures } from './fixtures.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -54,11 +55,11 @@ async function startTestServer(overrides = {}) {
     nodeEnv: 'test',
     dataDir: tmpRoot,
     rateLimitEnabled: false,
-    seedDemoData: true,
     ...overrides,
   });
   const db = initDatabase(config);
-  await ensureSeed(db, config);
+  if (overrides.production) await ensureSeed(db, config);
+  else await seedFixtures(db, config);
 
   const { app, eventHub } = createApp({ db, config });
   const server = http.createServer(app);
@@ -112,7 +113,7 @@ describe('Conferation server integration tests', () => {
     assert.deepEqual(state.users, []);
     assert.deepEqual(state.applications, []);
     assert.deepEqual(state.conferences, []);
-    assert.equal(state.demoAccounts.length, 2);
+    assert.ok(!('demoAccounts' in state));
 
     const unauthConfs = await fetch(`${ctx.baseUrl}/api/conferences`);
     assert.equal(unauthConfs.status, 401);
@@ -142,7 +143,7 @@ describe('Conferation server integration tests', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        fio: 'Тестов Сергей Николаевич',
+        fio: 'Тестов Сергей Николаевич', role: 'admin',
         email: 'testov@example.com',
         phone: '+7 999 123-45-67',
         organization: 'МГУ',
@@ -194,7 +195,7 @@ describe('Conferation server integration tests', () => {
         await apiFetch(ctx.baseUrl, adminJar, '/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'admin@conferation.ru', password: 'admin123' }),
+          body: JSON.stringify({ email: 'fixture@example.test', password: 'fixture-password' }),
         })
       ).status,
       200,
@@ -332,6 +333,8 @@ describe('Conferation server integration tests', () => {
 
     // Participant sees unread notification and marks read
     const userStateAfterRev = await (await apiFetch(ctx.baseUrl, userJar, '/api/state')).json();
+    assert.equal(userStateAfterRev.users.length, 1);
+    assert.ok(!JSON.stringify(userStateAfterRev).includes(ctx.db.prepare("SELECT id FROM users WHERE role='admin'").get().id));
     const comment = userStateAfterRev.comments.find((c) => c.applicationId === submitted.id);
     assert.equal(comment.read, false);
     assert.equal(comment.text, 'Добавьте список литературы');
@@ -435,7 +438,7 @@ describe('Conferation server integration tests', () => {
     await apiFetch(ctx.baseUrl, adminJar, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@conferation.ru', password: 'admin123' }),
+      body: JSON.stringify({ email: 'fixture@example.test', password: 'fixture-password' }),
     });
     await apiFetch(ctx.baseUrl, userJar, '/api/auth/login', {
       method: 'POST',
@@ -529,9 +532,10 @@ describe('Conferation server integration tests', () => {
     assert.match(api404.headers.get('content-type'), /application\/json/);
   });
 
-  it('supports production mode (SEED_DEMO_DATA=false + env admin) and rate limiting', async () => {
+  it('supports production mode (env admin) and rate limiting', async () => {
     const prodCtx = await startTestServer({
-      seedDemoData: false,
+      production: true,
+      nodeEnv: "production",
       adminEmail: 'prod-admin@university.ru',
       adminPassword: 'StrongProdPassword!1',
       rateLimitEnabled: true,
@@ -539,7 +543,13 @@ describe('Conferation server integration tests', () => {
 
     try {
       const state = await (await fetch(`${prodCtx.baseUrl}/api/state`)).json();
-      assert.deepEqual(state.demoAccounts, []);
+      assert.ok(!('demoAccounts' in state));
+      const { db, config } = prodCtx;
+      await ensureSeed(db, { ...config, adminEmail: '', adminPassword: '' });
+      assert.equal(db.prepare('SELECT count(*) n FROM users').get().n, 1);
+      assert.throws(() => db.exec("INSERT INTO users SELECT 'second', fio, 'second@example.test', phone, organization, role, salt, password_hash, created_at FROM users"), /UNIQUE/);
+      assert.throws(() => db.exec("DELETE FROM users"), /FOREIGN KEY/);
+      assert.throws(() => db.exec("UPDATE users SET role='user'"), /demote/);
 
       const jar = new CookieJar();
       const loginOk = await apiFetch(prodCtx.baseUrl, jar, '/api/auth/login', {
@@ -569,4 +579,20 @@ describe('Conferation server integration tests', () => {
       await prodCtx.close();
     }
   });
+});
+
+it('refuses missing credentials, weak passwords and unmarked legacy accounts', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'conf-start-'));
+  const config = loadConfig({ dataDir, adminEmail: 'owner@example.test', adminPassword: '' });
+  const db = initDatabase(config);
+  try {
+    await assert.rejects(ensureSeed(db, config), /ADMIN_PASSWORD/);
+    await assert.rejects(ensureSeed(db, { ...config, adminPassword: 'weak' }), /ADMIN_PASSWORD/);
+    await ensureSeed(db, { ...config, adminPassword: 'test-only-password' });
+    db.exec('DELETE FROM installation');
+    await assert.rejects(ensureSeed(db, config), /Legacy/);
+  } finally {
+    db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

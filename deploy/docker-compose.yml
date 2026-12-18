@@ -1,23 +1,34 @@
+name: conferation
 services:
   conferation:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    container_name: conferation
+    build: ..
     restart: unless-stopped
-    env_file:
-      - ../.env
+    env_file: ../admin.env
     environment:
       NODE_ENV: production
       PORT: "3000"
       HOST: 0.0.0.0
       DATA_DIR: /app/data
       TRUST_PROXY: "true"
-    ports:
-      - "127.0.0.1:3000:3000"
+      COOKIE_SECURE: "true"
     volumes:
-      - conferation_data:/app/data
-
+      - ../data:/app/data
+    stop_grace_period: 20s
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      conferation:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy_config:/config
 volumes:
-  conferation_data:
-    driver: local
+  certificates:
+  proxy_config:

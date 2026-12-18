@@ -1,11 +1,9 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { homePathFor, login } from '../api';
-import { useDemoAccounts } from '../hooks';
 import { Field } from '../components/ui';
 
 export default function Login() {
-  const demoAccounts = useDemoAccounts();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState(location.state?.email ?? '');
@@ -36,27 +34,7 @@ export default function Login() {
           Участники попадают в личный кабинет с заявками и уведомлениями, администраторы — в панель управления
           конференциями и модерации заявок.
         </p>
-        {demoAccounts.length > 0 && (
-          <div className="demo">
-            <div className="demo__title">Демонстрационные учётные записи</div>
-            {demoAccounts.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                className="demo__item"
-                onClick={() => {
-                  setEmail(acc.email);
-                  setPassword(acc.password);
-                }}
-              >
-                <strong>{acc.label}</strong>
-                <span>
-                  {acc.email} / {acc.password}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+
       </div>
 
       <form className="card auth__card" onSubmit={handleSubmit} noValidate>

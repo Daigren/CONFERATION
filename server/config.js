@@ -24,7 +24,7 @@ export function loadConfig(overrides = {}) {
   return {
     nodeEnv: overrides.nodeEnv ?? process.env.NODE_ENV ?? 'development',
     port: Number(overrides.port ?? process.env.PORT ?? 3000),
-    host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
+    host: overrides.host ?? process.env.HOST ?? '127.0.0.1',
     dataDir,
     dbPath,
     uploadsDir,
@@ -33,7 +33,6 @@ export function loadConfig(overrides = {}) {
     trustProxy: overrides.trustProxy ?? (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1'),
     cookieSecure: overrides.cookieSecure ?? process.env.COOKIE_SECURE ?? 'auto',
     sessionTtlDays: Number(overrides.sessionTtlDays ?? process.env.SESSION_TTL_DAYS ?? 7),
-    seedDemoData: overrides.seedDemoData ?? process.env.SEED_DEMO_DATA !== 'false',
     adminEmail: overrides.adminEmail ?? process.env.ADMIN_EMAIL ?? '',
     adminPassword: overrides.adminPassword ?? process.env.ADMIN_PASSWORD ?? '',
     adminFio: overrides.adminFio ?? process.env.ADMIN_FIO ?? 'Администратор системы',

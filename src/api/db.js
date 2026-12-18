@@ -6,7 +6,6 @@ const emptyState = () => ({
   conferences: [],
   applications: [],
   comments: [],
-  demoAccounts: [],
 });
 
 let cache = emptyState();
@@ -74,7 +73,6 @@ export async function refreshState() {
       conferences: next.conferences ?? [],
       applications: next.applications ?? [],
       comments: next.comments ?? [],
-      demoAccounts: next.demoAccounts ?? [],
     };
     initialized = true;
     emit();
@@ -99,7 +97,7 @@ export async function initStore() {
 
 export function resetClientStore() {
   disconnectEvents();
-  cache = { ...emptyState(), demoAccounts: cache.demoAccounts };
+  cache = emptyState();
   emit();
 }
 

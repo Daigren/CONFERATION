@@ -5,7 +5,7 @@ import { now, uid } from './auth.js';
 import { getConferenceById, getFormSchema } from './conferences.js';
 import { removeStoredFile, storeTempFile } from './files.js';
 
-function hydrateApplications(db, appRows) {
+function hydrateApplications(db, appRows, includeReviewer = false) {
   if (!appRows.length) return [];
 
   const ids = appRows.map((a) => a.id);
@@ -46,7 +46,7 @@ function hydrateApplications(db, appRows) {
   for (const h of historyRows) {
     if (!historyMap.has(h.application_id)) historyMap.set(h.application_id, []);
     const item = { status: h.status, at: h.at };
-    if (h.by_user_id) item.by = h.by_user_id;
+    if (includeReviewer && h.by_user_id) item.by = h.by_user_id;
     historyMap.get(h.application_id).push(item);
   }
 
@@ -70,7 +70,7 @@ export function listApplications(db, { userId = null } = {}) {
   const rows = userId
     ? db.prepare('SELECT * FROM applications WHERE user_id = ? ORDER BY updated_at DESC').all(userId)
     : db.prepare('SELECT * FROM applications ORDER BY received_at DESC').all();
-  return hydrateApplications(db, rows);
+  return hydrateApplications(db, rows, !userId);
 }
 
 export function getApplicationById(db, id) {
@@ -94,7 +94,7 @@ export function listComments(db, { userId = null } = {}) {
   return rows.map((c) => ({
     id: c.id,
     applicationId: c.application_id,
-    adminId: c.admin_id,
+    ...(!userId && { adminId: c.admin_id }),
     status: c.status,
     text: c.text,
     createdAt: c.created_at,

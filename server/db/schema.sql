@@ -143,3 +143,17 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_comments_app ON comments(application_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS single_admin ON users(role) WHERE role = 'admin';
+CREATE TABLE IF NOT EXISTS installation (
+  admin_id TEXT PRIMARY KEY REFERENCES users(id)
+);
+CREATE TRIGGER IF NOT EXISTS record_admin AFTER INSERT ON users WHEN NEW.role = 'admin'
+BEGIN
+  INSERT INTO installation(admin_id) VALUES (NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS keep_admin BEFORE UPDATE OF role ON users
+WHEN OLD.role = 'admin' AND NEW.role <> 'admin'
+BEGIN
+  SELECT RAISE(ABORT, 'Cannot demote administrator');
+END;

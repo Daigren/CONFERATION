@@ -904,46 +904,6 @@ textarea.input {
   font-size: 14px;
 }
 
-.demo {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: var(--radius);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.demo__title {
-  font-size: 13px;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.demo__item {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  cursor: pointer;
-  font-size: 14px;
-}
-
-.demo__item:hover {
-  border-color: var(--primary);
-}
-
-.demo__item span {
-  color: var(--text-2);
-  font-family: Consolas, monospace;
-  font-size: 13px;
-}
-
 /* ---------- Кабинет участника ---------- */
 
 .app-card {
@@ -1855,3 +1815,4 @@ html.theme-transition *::after {
     animation: none !important;
   }
 }
+

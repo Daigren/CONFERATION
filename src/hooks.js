@@ -9,9 +9,6 @@ export function useCurrentUser() {
   return db.user ?? db.users.find((u) => u.id === id) ?? null;
 }
 
-export function useDemoAccounts() {
-  return useDb().demoAccounts ?? [];
-}
 
 const THEME_KEY = 'conferation-theme';
 

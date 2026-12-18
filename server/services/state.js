@@ -3,13 +3,7 @@ import { listApplications, listComments } from './applications.js';
 import { toUserDto } from './auth.js';
 import { listConferences } from './conferences.js';
 
-export const DEMO_ACCOUNTS = [
-  { label: 'Администратор', email: 'admin@conferation.ru', password: 'admin123' },
-  { label: 'Участник', email: 'ivanov@example.com', password: 'user123' },
-];
-
-export function buildStateForUser(db, user, config) {
-  const demoAccounts = config.seedDemoData ? DEMO_ACCOUNTS : [];
+export function buildStateForUser(db, user) {
   if (!user) {
     return {
       user: null,
@@ -17,7 +11,6 @@ export function buildStateForUser(db, user, config) {
       conferences: [],
       applications: [],
       comments: [],
-      demoAccounts,
     };
   }
 
@@ -29,7 +22,6 @@ export function buildStateForUser(db, user, config) {
       conferences: listConferences(db),
       applications: listApplications(db),
       comments: listComments(db),
-      demoAccounts,
     };
   }
 
@@ -40,21 +32,12 @@ export function buildStateForUser(db, user, config) {
     includeIds: applications.map((a) => a.conferenceId),
   });
 
-  const adminIds = [...new Set(comments.map((c) => c.adminId).filter(Boolean))];
-  const adminUsers = adminIds.length
-    ? db
-        .prepare(`SELECT id, fio, role FROM users WHERE id IN (${adminIds.map(() => '?').join(',')})`)
-        .all(...adminIds)
-        .map((a) => ({ id: a.id, fio: a.fio, role: a.role }))
-    : [];
-
   return {
     user,
-    users: [user, ...adminUsers.filter((a) => a.id !== user.id)],
+    users: [user],
     conferences,
     applications,
     comments,
-    demoAccounts,
   };
 }
 

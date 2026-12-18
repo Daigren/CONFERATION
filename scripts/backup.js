@@ -1,7 +1,8 @@
+import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../server/config.js';
-import { createDatabaseBackup, initDatabase } from '../server/db/database.js';
+import { createDatabaseBackup } from '../server/db/database.js';
 
 async function main() {
   const config = loadConfig();
@@ -14,7 +15,7 @@ async function main() {
   const backupDir = path.resolve(process.cwd(), process.env.BACKUP_DIR || './backups');
   const destPath = path.join(backupDir, `conferation-${stamp}.sqlite`);
 
-  const db = initDatabase(config);
+  const db = new DatabaseSync(config.dbPath, { readOnly: true });
   try {
     await createDatabaseBackup(db, destPath);
     console.log(`Резервная копия БД создана: ${destPath}`);
