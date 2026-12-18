@@ -1,6 +1,7 @@
+import { ROLE } from '../constants.js';
 import { Router } from 'express';
-import { clearSessionCookie, setSessionCookie } from '../middleware/auth.js';
-import { deleteSessionByToken, loginUser, registerUser } from '../services/auth.js';
+import { clearSessionCookie, setSessionCookie, requireRole } from '../middleware/auth.js';
+import { updateAdminAccount, deleteSessionByToken, loginUser, registerUser } from '../services/auth.js';
 
 export function createAuthRouter(db, config, authLimiter) {
   const router = Router();
@@ -20,6 +21,12 @@ export function createAuthRouter(db, config, authLimiter) {
     const { user, token, expiresAt } = await loginUser(db, email, password, config.sessionTtlDays);
     setSessionCookie(req, res, config, token, expiresAt);
     res.json({ user });
+  });
+
+  router.put('/account', requireRole(ROLE.ADMIN), authLimiter, async (req, res) => {
+    await updateAdminAccount(db, req.user.id, req.sessionToken, req.body ?? {});
+    clearSessionCookie(req, res, config);
+    res.json({ ok: true });
   });
 
   router.post('/logout', (req, res) => {

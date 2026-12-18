@@ -38,6 +38,9 @@ export default function Login() {
       </div>
 
       <form className="card auth__card" onSubmit={handleSubmit} noValidate>
+        {location.search === '?changed=1' && !error && (
+          <div className="alert alert--success" role="status">Данные обновлены. Войдите заново.</div>
+        )}
         {error && <div className="alert alert--error">{error}</div>}
         <Field label="Адрес электронной почты" htmlFor="email">
           <input

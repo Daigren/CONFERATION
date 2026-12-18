@@ -160,3 +160,7 @@ export async function markCommentsRead(predicateOrIds) {
   await request('/api/comments/read', jsonOptions('POST', { applicationIds }));
   await refreshState();
 }
+
+export function updateAdminAccount(input) {
+  return request('/api/auth/account', jsonOptions('PUT', input));
+}

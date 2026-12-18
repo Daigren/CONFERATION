@@ -1,3 +1,4 @@
+import AccountTab from './AccountTab';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { useDb } from '../hooks';
@@ -271,7 +272,7 @@ function ConferencesTab() {
 
 export default function AdminPanel() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'conferences' ? 'conferences' : 'applications';
+  const tab = ['account', 'conferences'].includes(params.get('tab')) ? params.get('tab') : 'applications';
   const db = useDb();
   const pending = db.applications.filter((a) => REVIEWABLE.includes(a.status)).length;
 
@@ -304,8 +305,13 @@ export default function AdminPanel() {
         >
           Конференции
         </button>
+        <button type="button" role="tab" aria-selected={tab === 'account'}
+          className={tab === 'account' ? 'tab tab--active' : 'tab'}
+          onClick={() => setParams({ tab: 'account' })}>
+          Аккаунт
+        </button>
       </div>
-      {tab === 'applications' ? <ApplicationsTab /> : <ConferencesTab />}
+      {tab === 'account' ? <AccountTab /> : tab === 'applications' ? <ApplicationsTab /> : <ConferencesTab />}
     </div>
   );
 }

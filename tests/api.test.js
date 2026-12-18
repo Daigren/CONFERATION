@@ -596,3 +596,36 @@ it('refuses missing credentials, weak passwords and unmarked legacy accounts', a
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+it('protects account changes, keeps a single admin and invalidates all admin sessions', async () => {
+  const ctx = await startTestServer();
+  const a = new CookieJar(), b = new CookieJar(), user = new CookieJar();
+  const send = (jar, path, body) => apiFetch(ctx.baseUrl, jar, '/api/auth/' + path, {
+    method: path === 'account' ? 'PUT' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const email = 'fixture@example.test', password = 'fixture-password';
+  const next = 'new-owner@example.test', secret = 'updated-test-password';
+  const change = { email: next, currentPassword: password };
+  try {
+    assert.equal((await send(a, 'account', change)).status, 401);
+    await send(user, 'login', { email: 'ivanov@example.com', password: 'user123' });
+    assert.equal((await send(user, 'account', change)).status, 403);
+    for (const jar of [a, b]) assert.equal((await send(jar, 'login', { email, password })).status, 200);
+    for (const invalid of [{ currentPassword: 'wrong' }, { email: 'ivanov@example.com' }, { email: 'bad' },
+      { newPassword: 'short', confirmPassword: 'short' }, { newPassword: secret }]) {
+      assert.equal((await send(a, 'account', { ...change, ...invalid })).status, 400);
+    }
+    assert.equal((await send(a, 'account', change)).status, 200);
+    for (const jar of [a, b]) assert.equal((await (await apiFetch(ctx.baseUrl, jar, '/api/auth/session')).json()).user, null);
+    assert.equal((await send(a, 'login', { email, password })).status, 401);
+    assert.equal((await send(a, 'login', { email: next, password })).status, 200);
+    assert.equal((await send(a, 'account', { ...change, newPassword: secret, confirmPassword: secret })).status, 200);
+    await ensureSeed(ctx.db, { ...ctx.config, adminEmail: email, adminPassword: password });
+    assert.equal((await send(a, 'login', { email: next, password })).status, 401);
+    assert.equal((await send(a, 'login', { email: next, password: secret })).status, 200);
+    assert.equal(ctx.db.prepare("SELECT count(*) n FROM users WHERE role='admin'").get().n, 1);
+    assert.equal((await (await apiFetch(ctx.baseUrl, user, '/api/auth/session')).json()).user.role, 'user');
+  } finally { await ctx.close(); }
+});

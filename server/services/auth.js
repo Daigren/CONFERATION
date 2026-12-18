@@ -1,3 +1,4 @@
+import { transaction } from '../db/database.js';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { ROLE } from '../constants.js';
@@ -90,7 +91,8 @@ export async function loginUser(db, emailInput, passwordInput, sessionTtlDays = 
   const password = String(passwordInput ?? '');
 
   const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!row || !(await verifyPassword(password, row.salt, row.password_hash))) {
+  if (!row || !(await verifyPassword(password, row.salt, row.password_hash)) ||
+      !db.prepare('SELECT 1 FROM users WHERE id=? AND email=? AND password_hash=?').get(row.id, email, row.password_hash)) {
     throw new ValidationError('Неверный адрес электронной почты или пароль', {}, 401);
   }
 
@@ -137,4 +139,36 @@ export function deleteSessionByToken(db, token) {
 
 export function purgeExpiredSessions(db) {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now());
+}
+
+export async function updateAdminAccount(db, id, token, input) {
+  const email = String(input.email ?? '').trim().toLowerCase();
+  const { currentPassword, newPassword = '', confirmPassword = '' } = input;
+  const admin = db.prepare("SELECT * FROM users WHERE id=? AND role='admin'").get(id);
+  if (!admin || typeof currentPassword !== 'string' ||
+      !(await verifyPassword(currentPassword, admin.salt, admin.password_hash))) {
+    throw new ValidationError('Неверный текущий пароль');
+  }
+  if (!EMAIL_RE.test(email) || email.length > 254) throw new ValidationError('Укажите корректный адрес электронной почты');
+  if (typeof newPassword !== 'string' || newPassword !== confirmPassword) {
+    throw new ValidationError('Новые пароли не совпадают');
+  }
+  if (newPassword && newPassword.trim().length < 16) {
+    throw new ValidationError('Новый пароль должен содержать не менее 16 символов');
+  }
+  if (newPassword === currentPassword) throw new ValidationError('Новый пароль совпадает с текущим');
+  if (!newPassword && email === admin.email) throw new ValidationError('Измените логин или пароль');
+
+  const salt = newPassword ? crypto.randomBytes(16).toString('hex') : admin.salt;
+  const hash = newPassword ? await hashPassword(newPassword, salt) : admin.password_hash;
+  transaction(db, () => {
+    if (getUserBySessionToken(db, token)?.id !== id) {
+      throw new ValidationError('Сеанс истёк. Войдите заново.', {}, 401);
+    }
+    if (db.prepare('SELECT 1 FROM users WHERE email=? AND id<>?').get(email, id)) {
+      throw new ValidationError('Этот адрес уже занят');
+    }
+    db.prepare('UPDATE users SET email=?, salt=?, password_hash=? WHERE id=?').run(email, salt, hash, id);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+  });
 }
